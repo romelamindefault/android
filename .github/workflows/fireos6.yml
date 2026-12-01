@@ -26,6 +26,7 @@ concurrency:
 
 env:
   UPSTREAM: AnantPlay/android
+  PATCH_REV: "5"   # raise this number when this file is replaced by a newer one: versions that were blocked before are then tried again by themselves
 
 jobs:
   check:
@@ -70,7 +71,7 @@ jobs:
           BUILD=true
           if [ "$FORCE" != "true" ]; then
             if gh release view "fireos6-$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-               || gh release view "fireos6-failed-$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+               || gh release view "fireos6-failed-$TAG-r$PATCH_REV" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               BUILD=false
             fi
           fi
@@ -111,6 +112,14 @@ jobs:
                   raise SystemExit("PATCH FAILED in %s: expected %d match(es), found %d, for: %s" % (path, count, n, old[:70]))
               p.write_text(s.replace(old, new), encoding="utf-8")
 
+          def opt(path, old, new):
+              p = pathlib.Path(path)
+              if not p.exists():
+                  return
+              t = p.read_text(encoding="utf-8")
+              if old in t:
+                  p.write_text(t.replace(old, new), encoding="utf-8")
+
           # 1. Build for Android 7.1 (API 25) instead of 8.0 (API 26)
           rep("build.sh", "--min-sdk-version 26", "--min-sdk-version 25", 2)
           rep("build.sh", "--min-api 26", "--min-api 25")
@@ -126,6 +135,8 @@ jobs:
           import java.io.ByteArrayOutputStream;
           import java.io.File;
           import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
           import java.io.IOException;
           import java.io.InputStream;
           import java.text.SimpleDateFormat;
@@ -190,29 +201,153 @@ jobs:
 
               static byte[] b64d(String s) { return android.util.Base64.decode(s, android.util.Base64.DEFAULT); }
 
+              static byte[] readBytes(File f) throws IOException {
+                  try (InputStream in = new FileInputStream(f)) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                      return out.toByteArray();
+                  }
+              }
+
+              static void writeBytes(File f, byte[] b) throws IOException {
+                  try (OutputStream o = new FileOutputStream(f)) { o.write(b); }
+              }
+
+              static byte[] b64mime(byte[] in) { return android.util.Base64.decode(in, android.util.Base64.DEFAULT); }
+
+              static byte[] b64mime(String in) { return android.util.Base64.decode(in, android.util.Base64.DEFAULT); }
+
+              static byte[] b64urld(String in) { return android.util.Base64.decode(in, android.util.Base64.URL_SAFE); }
+
+              static String b64u(byte[] b) { return android.util.Base64.encodeToString(b, android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING); }
+
+              /** Process.waitFor(timeout, unit) is Android 8: the same by asking for the exit value until it is there. */
+              static boolean waitFor(Process p, long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+                  long end = System.nanoTime() + unit.toNanos(timeout);
+                  while (true) {
+                      try {
+                          p.exitValue();
+                          return true;
+                      } catch (IllegalThreadStateException e) {
+                          // still running
+                      }
+                      if (System.nanoTime() >= end) return false;
+                      Thread.sleep(50);
+                  }
+              }
+
               static void startFg(Context c, Intent i) {
                   if (android.os.Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
               }
           }
           ''', encoding="utf-8")
 
-          # 3. String.join -> Compat.join
-          for f, n in [("AdBlock.java", 1), ("Catalog.java", 2), ("PlayerActivity.java", 1), ("Sites.java", 1), ("Iptv.java", 2), ("TitleActivity.java", 1)]:
-              rep(SRC + f, "String.join(", "Compat.join(", n)
+          # 3. String.join -> Compat.join, in every file
+          for jf in pathlib.Path("src").rglob("*.java"):
+              if jf.name != "Compat.java":
+                  opt(jf, "String.join(", "Compat.join(")
 
           # 4. java.nio.file / java.time
-          rep(SRC + "SubSync.java", "import java.nio.file.Files;\n", "")
-          rep(SRC + "SubSync.java", "new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)", "Compat.readAll(f)")
-          rep(SRC + "Catalog.java", "java.time.LocalDate now = java.time.LocalDate.now();\n        long today = now.toEpochDay();", "long today = Compat.today();")
-          rep(SRC + "Catalog.java", "for (int year = now.getYear(); year >= now.minusDays(200).getYear(); year--)", "for (int year = Compat.year(0); year >= Compat.year(200); year--)")
-          rep(SRC + "Catalog.java", "java.time.LocalDate.now().minusDays(120).getYear()", "Compat.year(120)")
-          rep(SRC + "Catalog.java", "java.time.LocalDate.parse(t.released.substring(0, 10)).toEpochDay()", "Compat.epochDay(t.released.substring(0, 10))")
-          rep(SRC + "Catalog.java", "catch (java.time.format.DateTimeParseException e)", "catch (IllegalArgumentException e)")
+          opt(SRC + "SubSync.java", "import java.nio.file.Files;\n", "")
+          opt(SRC + "SubSync.java", "new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8)", "Compat.readAll(f)")
+          opt(SRC + "Catalog.java", "java.time.LocalDate now = java.time.LocalDate.now();\n        long today = now.toEpochDay();", "long today = Compat.today();")
+          opt(SRC + "Catalog.java", "for (int year = now.getYear(); year >= now.minusDays(200).getYear(); year--)", "for (int year = Compat.year(0); year >= Compat.year(200); year--)")
+          opt(SRC + "Catalog.java", "java.time.LocalDate.now().minusDays(120).getYear()", "Compat.year(120)")
+          opt(SRC + "Catalog.java", "java.time.LocalDate.parse(t.released.substring(0, 10)).toEpochDay()", "Compat.epochDay(t.released.substring(0, 10))")
+          opt(SRC + "Catalog.java", "catch (java.time.format.DateTimeParseException e)", "catch (IllegalArgumentException e)")
 
           for jf in pathlib.Path("src").rglob("*.java"):
               t = jf.read_text(encoding="utf-8")
               if "java.time.LocalDate.now().toEpochDay()" in t:
                   jf.write_text(t.replace("java.time.LocalDate.now().toEpochDay()", "Compat.today()"), encoding="utf-8")
+
+          # 4b. More java.time, Base64 and java.nio.file forms, found anywhere in the code
+          def _close(t, i):
+              depth, j, q = 0, i, None
+              while j < len(t):
+                  c = t[j]
+                  if q:
+                      if c == "\\":
+                          j += 2
+                          continue
+                      if c == q:
+                          q = None
+                  elif c in "\"'":
+                      q = c
+                  elif c == "(":
+                      depth += 1
+                  elif c == ")":
+                      depth -= 1
+                      if depth == 0:
+                          return j
+                  j += 1
+              return -1
+
+          def _args(s):
+              parts, depth, cur, q, k = [], 0, "", None, 0
+              while k < len(s):
+                  c = s[k]
+                  if q:
+                      cur += c
+                      if c == "\\" and k + 1 < len(s):
+                          k += 1
+                          cur += s[k]
+                      elif c == q:
+                          q = None
+                  elif c in "\"'":
+                      q = c
+                      cur += c
+                  elif c in "([{":
+                      depth += 1
+                      cur += c
+                  elif c in ")]}":
+                      depth -= 1
+                      cur += c
+                  elif c == "," and depth == 0:
+                      parts.append(cur)
+                      cur = ""
+                  else:
+                      cur += c
+                  k += 1
+              parts.append(cur)
+              return [p.strip() for p in parts]
+
+          def _files(t):
+              out, pos = [], 0
+              for m in re.finditer(r"(?:java\.nio\.file\.)?Files\.(readAllBytes|write)\(", t):
+                  if m.start() < pos:
+                      continue
+                  o = m.end() - 1
+                  c = _close(t, o)
+                  if c < 0:
+                      continue
+                  a = _args(t[o + 1:c])
+                  rep_ = None
+                  if m.group(1) == "readAllBytes" and len(a) == 1 and a[0].endswith(".toPath()"):
+                      rep_ = "Compat.readBytes(%s)" % a[0][:-len(".toPath()")]
+                  elif m.group(1) == "write" and len(a) == 2 and a[0].endswith(".toPath()"):
+                      rep_ = "Compat.writeBytes(%s, %s)" % (a[0][:-len(".toPath()")], a[1])
+                  if rep_:
+                      out.append(t[pos:m.start()] + rep_)
+                      pos = c + 1
+              out.append(t[pos:])
+              return "".join(out)
+
+          for jf in pathlib.Path("src").rglob("*.java"):
+              if jf.name == "Compat.java":
+                  continue
+              t = jf.read_text(encoding="utf-8")
+              t2 = _files(t)
+              t2 = re.sub(r"\b(\w+)\.waitFor\(([^,()]+),\s*((?:java\.util\.concurrent\.)?TimeUnit\.\w+)\)", r"Compat.waitFor(\1, \2, \3)", t2)
+              for old, new in [("java.util.Base64.getMimeDecoder().decode(", "Compat.b64mime("),
+                               ("java.util.Base64.getUrlDecoder().decode(", "Compat.b64urld("),
+                               ("java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(", "Compat.b64u("),
+                               ("java.time.LocalDate.now().getYear()", "Compat.year(0)")]:
+                  t2 = t2.replace(old, new)
+              if t2 != t:
+                  jf.write_text(t2, encoding="utf-8")
 
           # 5. Foreground services and notifications (Android 8 notification channels), wherever the app uses them
           for jf in pathlib.Path("src").rglob("*.java"):
@@ -236,14 +371,6 @@ jobs:
 
           # 5b. Other Android 8+ names: java.util.Base64, the Downloads feature (MediaMuxer on a file descriptor, MediaStore constants), a permission constant.
           #     Each edit is made only where the text exists; the Android 7.1 check after the build proves nothing was missed.
-          def opt(path, old, new):
-              p = pathlib.Path(path)
-              if not p.exists():
-                  return
-              t = p.read_text(encoding="utf-8")
-              if old in t:
-                  p.write_text(t.replace(old, new), encoding="utf-8")
-
           for jf in pathlib.Path("src").rglob("*.java"):
               if jf.name == "Compat.java":
                   continue
@@ -273,18 +400,24 @@ jobs:
               "if (android.os.Build.VERSION.SDK_INT >= 26) db.setHttpAuthUsernamePassword(host, realm, u, p); else web.setHttpAuthUsernamePassword(host, realm, u, p);")
 
           # 8. One optional-chaining call in the page script (needs a newer WebView than Android 7.1 usually has)
-          rep("assets/roles.js", "const add = n => ((n.getAttribute('class') || '')", "const add = n => (((n.getAttribute('class') || '')")
-          rep("assets/roles.js", ")?.forEach(t => out.add(t.toLowerCase()));", ") || []).forEach(t => out.add(t.toLowerCase()));")
+          opt("assets/roles.js", "const add = n => ((n.getAttribute('class') || '')", "const add = n => (((n.getAttribute('class') || '')")
+          opt("assets/roles.js", ")?.forEach(t => out.add(t.toLowerCase()));", ") || []).forEach(t => out.add(t.toLowerCase()));")
 
           # 9. Safety net: stop the build if any call that crashes on Android 7.1 is left without a version check
-          bad = re.compile(r"String\.join\(|java\.time\.|java\.nio\.file|startForegroundService\(|java\.util\.Base64|Base64\.get(?:En|De)coder|setTooltipText\(|setDefaultFocusHighlightEnabled\(|NotificationChannel\(|createNotificationChannel\(|Notification\.Builder\([^()]*,")
+          bad = re.compile(r"String\.join\(|java\.time\.|java\.nio\.file|startForegroundService\(|(?<!Compat)\.waitFor\([^)]|\bFiles\.(?:readAllBytes|write|readString|writeString)\(|java\.util\.Base64|Base64\.get(?:En|De)coder|setTooltipText\(|setDefaultFocusHighlightEnabled\(|NotificationChannel\(|createNotificationChannel\(|Notification\.Builder\([^()]*,")
           left = []
           for jf in pathlib.Path("src").rglob("*.java"):
               if jf.name == "Compat.java":
                   continue
               for i, line in enumerate(jf.read_text(encoding="utf-8").split("\n"), 1):
                   code = line.split("//")[0]
+                  if code.strip().startswith("import "):
+                      continue
                   if bad.search(code) and "SDK_INT >= 26" not in code:
+                      left.append("%s:%d: %s" % (jf, i, line.strip()[:120]))
+          for jf in pathlib.Path("assets").glob("*.js"):
+              for i, line in enumerate(jf.read_text(encoding="utf-8").split("\n"), 1):
+                  if re.search(r"\w\?\.[A-Za-z_]|\?\?[^=]", line.split("//")[0]):
                       left.append("%s:%d: %s" % (jf, i, line.strip()[:120]))
           if left:
               raise SystemExit("PATCH INCOMPLETE, new Android 8 only code found:\n" + "\n".join(left))
@@ -442,7 +575,7 @@ jobs:
           APK=$(ls *-TV-v*.apk | head -1)
           V=$(echo "$APK" | sed 's/.*-TV-v//; s/\.apk$//')
           cp "$APK" FMHYPlay-TV-fireos6.apk
-          for t in "$REL" "fireos6-failed-$TAG"; do
+          for t in "$REL" "fireos6-failed-$TAG-r$PATCH_REV"; do
             gh release delete "$t" --cleanup-tag --yes --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
           done
           gh release create "$REL" FMHYPlay-TV-fireos6.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
@@ -460,6 +593,6 @@ jobs:
       - name: Note that this version did not pass (the last good APK stays as it is)
         if: failure()
         run: |
-          gh release create "fireos6-failed-$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+          gh release create "fireos6-failed-$TAG-r$PATCH_REV" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Blocked: developer release $TAG did not pass the Fire OS 6 checks" \
-            --notes "Nothing was published for this release and your last good APK is unchanged. Details: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It is retried when the developer publishes a newer release, or run the workflow by hand with force ticked." || true
+            --notes "Nothing was published for this release and your last good APK is unchanged. Details: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It is retried when the developer publishes a newer release, or when this workflow file is updated, or run the workflow by hand with force ticked." || true
