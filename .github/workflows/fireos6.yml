@@ -26,7 +26,7 @@ concurrency:
 
 env:
   UPSTREAM: AnantPlay/android
-  PATCH_REV: "5"   # raise this number when this file is replaced by a newer one: versions that were blocked before are then tried again by themselves
+  PATCH_REV: "6"   # raise this number when this file is replaced by a newer one: versions that were blocked before are then tried again by themselves
 
 jobs:
   check:
@@ -473,6 +473,9 @@ jobs:
           PlayerActivity.java|method onPictureInPictureModeChanged in class Activity cannot be applied to given types;|
           PlayerActivity.java|package android.app.PictureInPictureParams does not exist|
           WebActivity.java|cannot find symbol|symbol: variable Downloads
+          PlayerActivity.java|cannot find symbol|symbol: class OutcomeReceiver
+          PlayerActivity.java|cannot find symbol|symbol: variable FULLSCREEN_MODE_REQUEST_ENTER
+          PlayerActivity.java|cannot find symbol|symbol: variable FULLSCREEN_MODE_REQUEST_EXIT
           """.strip().split("\n"))
 
           sdk = os.environ.get("ANDROID_HOME", "")
