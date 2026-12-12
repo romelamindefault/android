@@ -28,7 +28,7 @@ env:
   UPSTREAM: AnantPlay/android
   FIX_MODEL: claude-sonnet-5-5   # the model that fixes new incompatible code, only used when the ANTHROPIC_API_KEY secret is set
   AUTOFIX_LATEST: "true"   # "true": a build that needed automatic fixes becomes the Latest APK; "false": it is only a pre-release you install by hand
-  PATCH_REV: "8"   # raise this number when this file is replaced by a newer one: versions that were blocked before are then tried again by themselves
+  PATCH_REV: "9"   # raise this number when this file is replaced by a newer one: versions that were blocked before are then tried again by themselves
 
 jobs:
   check:
@@ -423,7 +423,7 @@ jobs:
           # 6. View methods from Android 8: guard every plain statement that calls them
           for jf in pathlib.Path("src").rglob("*.java"):
               t = jf.read_text(encoding="utf-8")
-              t2 = re.sub(r"(?m)^(\s*)((?:\w+\.)*\w+\.(?:setTooltipText|setDefaultFocusHighlightEnabled)\(.*\);)(\s*(?://.*)?)$",
+              t2 = re.sub(r"(?m)^(\s*)((?:\w+\.)*\w+\.(?:setTooltipText|setDefaultFocusHighlightEnabled|setAutoSizeTextTypeUniformWithConfiguration|setAutoSizeTextTypeUniformWithPresetSizes|setAutoSizeTextTypeWithDefaults)\(.*\);)(\s*(?://.*)?)$",
                           lambda m: m.group(0) if "SDK_INT" in m.group(0) else m.group(1) + "if (android.os.Build.VERSION.SDK_INT >= 26) " + m.group(2) + m.group(3), t)
               if t2 != t:
                   jf.write_text(t2, encoding="utf-8")
@@ -445,7 +445,7 @@ jobs:
           import re
 
           # Safety net: look for any call that crashes on Android 7.1 and has no version check. Prints what it finds and exits with 1.
-          bad = re.compile(r"String\.join\(|java\.time\.|java\.nio\.file|startForegroundService\(|(?<!Compat)\.waitFor\([^)]|\bFiles\.(?:readAllBytes|write|readString|writeString)\(|java\.util\.Base64|Base64\.get(?:En|De)coder|setTooltipText\(|setDefaultFocusHighlightEnabled\(|NotificationChannel\(|createNotificationChannel\(|Notification\.Builder\([^()]*,")
+          bad = re.compile(r"String\.join\(|java\.time\.|java\.nio\.file|startForegroundService\(|(?<!Compat)\.waitFor\([^)]|\bFiles\.(?:readAllBytes|write|readString|writeString)\(|java\.util\.Base64|Base64\.get(?:En|De)coder|setAutoSizeTextType\w*\(|setTooltipText\(|setDefaultFocusHighlightEnabled\(|NotificationChannel\(|createNotificationChannel\(|Notification\.Builder\([^()]*,")
           left = []
           for jf in pathlib.Path("src").rglob("*.java"):
               if jf.name == "Compat.java":
